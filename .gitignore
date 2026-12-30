@@ -1,0 +1,9 @@
+node_modules/
+dist/
+admin/dist/
+.env
+.env.*
+!.env.example
+.data/
+*.log
+*.zip
