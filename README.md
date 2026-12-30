@@ -30,14 +30,13 @@ Odpri http://127.0.0.1:3200. Uporabnik je `admin`, geslo se izpiše v terminalu 
 
 Nastavitve so opisane v `.env.example`. Potrebni so PostgreSQL, javni naslov https in podatki Meta aplikacije. Skrivnosti nikoli ne gredo v repozitorij ali klepet.
 
+Paket za cPanel naredi `npm run package`. Zip razširi v mapo Node aplikacije (npr. `sedem-bot`, Node 22, zagonska datoteka `app.cjs`), nato v Terminalu:
+
 ```sh
-npm ci && npm run build
-npm run db:migrate
-npm run user:create -- ime.priimek owner "Ime Priimek"
-npm start            # na cPanelu je zagonska datoteka app.cjs
+bash ~/sedem-bot/deploy/install.sh
 ```
 
-Cron enkrat na dan: `npm run retention`.
+Skripta vpraša po geslu baze in App secretu, ustvari `.env`, namesti pakete, pripravi bazo in prvega uporabnika ter preveri delovanje. Ista skripta naredi tudi posodobitev. Na CloudLinuxu ne uporabljaj `npm ci`. Cron enkrat na dan: ukaz izpiše skripta.
 
 V Meti (aplikacija Sedem BZN Bot):
 

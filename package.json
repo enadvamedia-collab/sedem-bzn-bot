@@ -15,6 +15,7 @@
     "db:migrate": "tsx src/cli/migrate.ts",
     "user:create": "tsx src/cli/create-user.ts",
     "retention": "tsx src/cli/retention.ts",
+    "package": "npm run build && bash deploy/package.sh",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p admin/tsconfig.json --noEmit",
     "test": "vitest run",
     "check": "npm run typecheck && npm test && npm run build"

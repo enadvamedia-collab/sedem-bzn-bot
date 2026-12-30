@@ -9,7 +9,7 @@ import { buildApp } from './app.js';
 export const log: Ctx['log'] = (msg, extra) => console.log(JSON.stringify({ at: new Date().toISOString(), msg, ...extra }));
 
 export async function start(db?: Db) {
-  loadDotEnv();
+  if (!db) loadDotEnv(process.env.NODE_ENV === 'production');
   const cfg = loadConfig();
   const d = db ?? (cfg.DATABASE_URL ? await connectPg(cfg.DATABASE_URL) : await connectLocal('.data/db'));
   const ctx: Ctx = { db: d, cfg, ai: makeSuggester(cfg), meta: cfg.APP_MODE === 'live' ? new GraphApi(cfg) : new FakeApi(), log };

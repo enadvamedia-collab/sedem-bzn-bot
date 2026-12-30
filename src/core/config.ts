@@ -1,4 +1,5 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
 import { z } from 'zod';
 
 /** Vsa dovoljenja, ki jih uporablja koda. Nič "za vsak primer". */
@@ -47,6 +48,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return { ...c, encryptionKey: key, metaAppSecret: c.META_APP_SECRET ?? 'demo-app-secret', verifyToken: c.META_WEBHOOK_VERIFY_TOKEN ?? 'demo-verify-token' };
 }
 
-export function loadDotEnv(file = '.env'): void {
-  if (existsSync(file)) process.loadEnvFile(file);
+/** Na strežniku velja .env: gostovanje lahko podeduje spremenljivke druge aplikacije na istem računu. */
+export function loadDotEnv(override = false, file = '.env'): void {
+  if (!existsSync(file)) return;
+  for (const [k, v] of Object.entries(parseEnv(readFileSync(file, 'utf8').replace(/\r/g, '')))) if (override || process.env[k] === undefined) process.env[k] = v;
 }
