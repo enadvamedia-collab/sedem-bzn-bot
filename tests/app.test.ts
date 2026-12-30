@@ -90,6 +90,12 @@ describe('pravice', () => {
     expect((await editor('GET', '/api/settings')).statusCode).toBe(403);
     expect((await t.app.inject('/api/conversations')).statusCode).toBe(401);
   });
+  it('lastnik spremeni ime, staro izgine iz dnevnika', async () => {
+    const u = (await owner('GET', '/api/settings')).json().users.find((x: any) => x.username === 'editor');
+    expect((await editor('PUT', `/api/users/${u.id}/name`, { displayName: 'X' })).statusCode).toBe(403);
+    expect((await owner('PUT', `/api/users/${u.id}/name`, { displayName: 'Sedem ekipa' })).statusCode).toBe(200);
+    const actors = (await viewer('GET', '/api/audit')).json().map((x: any) => x.actor); expect(actors).toContain('Sedem ekipa'); expect(actors).not.toContain('editor');
+  });
   it('zahteva žeton CSRF', async () => {
     const r = await t.app.inject({ method: 'POST', url: '/api/login', payload: { username: 'owner', password: 'dovolj-dolgo-geslo' } });
     expect((await t.app.inject({ method: 'POST', url: '/api/logout', headers: { cookie: `${r.cookies[0]!.name}=${r.cookies[0]!.value}` } })).statusCode).toBe(403);

@@ -230,6 +230,18 @@ export function buildApp(ctx: Ctx): FastifyInstance {
     if (!r.rows.length) throw new AppError(409, 'To uporabniško ime že obstaja.');
     await audit(db, req.user!.name, 'Nastavitve', `Dodan uporabnik ${b.username}`); return {};
   });
+  app.put('/api/users/:id/name', own, async (req) => {
+    const { displayName } = z.object({ displayName: z.string().trim().min(1).max(80) }).parse(req.body), id = idOf(req);
+    await db.tx(async (q) => {
+      const old = (await q.query('SELECT display_name FROM users WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (!old) throw notFound('Uporabnik');
+      await q.query('UPDATE users SET display_name = $2 WHERE id = $1', [id, displayName]);
+      // Staro ime izgine tudi iz dnevnika, razen če ga ima še kdo in zapisov ne bi ločili.
+      if (!(await q.query('SELECT 1 FROM users WHERE display_name = $1', [old.display_name])).rows.length) await q.query('UPDATE audit_log SET actor = $2 WHERE actor = $1', [old.display_name, displayName]);
+      await audit(q, id === req.user!.id ? displayName : req.user!.name, 'Nastavitve', 'Spremenjeno prikazno ime uporabnika');
+    });
+    return {};
+  });
   app.post('/api/users/:id/disabled', own, async (req) => {
     const { disabled } = z.object({ disabled: z.boolean() }).parse(req.body), id = idOf(req);
     if (id === req.user!.id) throw new AppError(409, 'Svojega računa ne morete onemogočiti.');

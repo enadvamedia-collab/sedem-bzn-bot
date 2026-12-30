@@ -1,10 +1,10 @@
-import { Copy, Facebook, Plus } from 'lucide-react';
+import { Copy, Facebook, Pencil, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { api, useData, type Me } from '../api';
 import { Badge, Confirm, Loading, Modal, useAction, useToast, when } from '../ui';
 const ROLE: Record<string, string> = { owner: 'Lastnik', editor: 'Urednik', viewer: 'Bralec' };
 export function Settings({ step, me, changed }: { step?: string; me: Me; changed: () => void }) {
-  const { data: s, error, reload } = useData<any>('/api/settings'); const [add, setAdd] = useState(false); const [off, setOff] = useState<any>(null); const { busy, run } = useAction(); const toast = useToast();
+  const { data: s, error, reload } = useData<any>('/api/settings'); const [add, setAdd] = useState(false); const [off, setOff] = useState<any>(null); const [ren, setRen] = useState<any>(null); const { busy, run } = useAction(); const toast = useToast();
   useEffect(() => { if (step === 'napaka') toast('Povezava s Facebookom ni uspela. Poskusite znova.', true); if (step === 'preklicano') toast('Povezovanje je preklicano.', true); if (step === 'napaka' || step === 'preklicano') location.replace('#/nastavitve'); }, [step, toast]);
   if (!s) return <Loading error={error} retry={reload} />;
   const start = () => run(async () => { location.href = (await api('POST', '/api/meta/start')).url; });
@@ -14,11 +14,12 @@ export function Settings({ step, me, changed }: { step?: string; me: Me; changed
         <ul className="rows">{s.connections.map((c: any) => <li key={c.id}><div><strong>{c.page_name}</strong><small>{c.ig_username ? `Instagram: @${c.ig_username}` : 'Instagram ni povezan s to stranjo'} · povezano {when(c.connected_at)}</small></div><Badge tone="green">Povezano</Badge><button className="btn sm" onClick={() => setOff(c)}>Odstrani</button></li>)}{!s.connections.length && <li><small>Nobena stran še ni povezana.</small></li>}</ul>
         <p className="foot copy">Naslov za webhook v Meti: <code>{s.webhookUrl}</code><button className="icon" aria-label="Kopiraj naslov" onClick={() => navigator.clipboard.writeText(s.webhookUrl).then(() => toast('Naslov je kopiran.'), () => toast('Kopiranje ni uspelo.', true))}><Copy /></button></p></section>
       <section className="card"><header><div><h2>Uporabniki</h2><p>Ena prijava za celotno aplikacijo.</p></div><button className="btn" onClick={() => setAdd(true)}><Plus /> Dodaj</button></header>
-        <ul className="rows">{s.users.map((u: any) => <li key={u.id}><div><strong>{u.display_name}</strong><small>{u.username} · {ROLE[u.role]}</small></div>{u.disabled && <Badge>Onemogočen</Badge>}{u.username !== me.username && <button className="btn sm" disabled={busy} onClick={() => run(() => api('POST', `/api/users/${u.id}/disabled`, { disabled: !u.disabled }).then(reload), 'Shranjeno.')}>{u.disabled ? 'Omogoči' : 'Onemogoči'}</button>}</li>)}</ul></section>
+        <ul className="rows">{s.users.map((u: any) => <li key={u.id}><div><strong>{u.display_name}</strong><small>{u.username} · {ROLE[u.role]}</small></div>{u.disabled && <Badge>Onemogočen</Badge>}<button className="icon" aria-label={`Spremeni ime: ${u.display_name}`} onClick={() => setRen(u)}><Pencil /></button>{u.username !== me.username && <button className="btn sm" disabled={busy} onClick={() => run(() => api('POST', `/api/users/${u.id}/disabled`, { disabled: !u.disabled }).then(reload), 'Shranjeno.')}>{u.disabled ? 'Omogoči' : 'Onemogoči'}</button>}</li>)}</ul></section>
       <section className="card"><header><div><h2>Hramba podatkov</h2><p>Sporočila se izbrišejo po {s.retention.months} mesecih, imena in slike {s.retention.profileDays} dni po zadnji uporabi.</p></div><button className="btn" disabled={busy} onClick={() => run(() => api('POST', '/api/settings/retention').then(reload), 'Brisanje je končano.')}>Zaženi zdaj</button></header><p className="foot">{s.retention.last ? `Zadnjič zagnano ${when(s.retention.last.last_run)}: ${s.retention.last.detail}.` : 'Še ni bilo zagnano.'} Podatke posamezne osebe izbrišete v pogovoru, v meniju s tremi pikami.</p></section>
       <section className="card"><header><div><h2>Predlogi odgovorov</h2><p>{s.ai === 'anthropic' ? 'Predloge pripravlja umetna inteligenca Claude. Prepoznani telefoni, e-naslovi in številke se prej odstranijo.' : 'Umetna inteligenca je izklopljena. Predlogi so sestavljeni neposredno iz znanja.'}</p></div><Badge tone={s.ai === 'anthropic' ? 'green' : 'gray'}>{s.ai === 'anthropic' ? 'AI vklopljen' : 'Brez AI'}</Badge></header></section>
     </div>
     {step === 'izbira' && <Pick done={() => { void reload(); changed(); }} />}
+    {ren && <Rename user={ren} onClose={() => setRen(null)} done={() => { void reload(); if (ren.username === me.username) location.reload(); }} />}
     {add && <AddUser onClose={() => setAdd(false)} done={reload} />}
     {off && <Confirm title="Odstrani stran" text={`Bot ne bo več prejemal sporočil strani »${off.page_name}«. Iz aplikacije bodo trajno izbrisani tudi vsi njeni pogovori.`} action="Odstrani in izbriši" onClose={() => setOff(null)} onYes={() => api('DELETE', `/api/meta/connections/${off.id}`).then(() => { void reload(); changed(); })} />}
   </>;
@@ -27,6 +28,10 @@ function Pick({ done }: { done: () => void }) {
   const { data, error, reload } = useData<any[]>('/api/meta/pages'); const [sel, setSel] = useState(''); const { busy, run } = useAction(); const close = () => { location.hash = '#/nastavitve'; };
   return <Modal title="Izberite stran" onClose={close}>{!data ? <Loading error={error} retry={reload} /> : <><p>Bot bo prejemal komentarje in sporočila izbrane strani.</p><div className="pick">{data.map((p) => <label key={p.id}><input type="radio" name="page" checked={sel === p.id} onChange={() => setSel(p.id)} /><span><strong>{p.name}</strong><small>{p.igUsername ? `Instagram: @${p.igUsername}` : 'Brez povezanega Instagrama'}</small></span></label>)}{!data.length && <p>Facebook ni vrnil nobene strani. Preverite, ali ste v oknu za dovoljenja izbrali stran.</p>}</div></>}
     <footer><button className="btn" onClick={close}>Prekliči</button><button className="btn primary" disabled={!sel || busy} onClick={async () => { if (await run(() => api('POST', '/api/meta/connect', { pageId: sel }), 'Stran je povezana.')) { close(); done(); } }}>{busy ? 'Povezujem …' : 'Poveži'}</button></footer></Modal>;
+}
+function Rename({ user, onClose, done }: { user: any; onClose: () => void; done: () => void }) {
+  const [name, setName] = useState(user.display_name); const { busy, run } = useAction();
+  return <Modal title="Prikazno ime" onClose={onClose}><form onSubmit={async (e) => { e.preventDefault(); if (await run(() => api('PUT', `/api/users/${user.id}/name`, { displayName: name }), 'Ime je spremenjeno.')) { onClose(); done(); } }}><p>Ime vidijo sodelavci pri odgovorih in v dnevniku. Uporabniško ime za prijavo ostane {user.username}.</p><label>Ime<input required maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /></label><footer><button type="button" className="btn" onClick={onClose}>Prekliči</button><button className="btn primary" disabled={busy}>Shrani</button></footer></form></Modal>;
 }
 function AddUser({ onClose, done }: { onClose: () => void; done: () => void }) {
   const [f, set] = useState({ displayName: '', username: '', password: '', role: 'editor' }); const { busy, run } = useAction();
