@@ -134,7 +134,8 @@ export function buildApp(ctx: Ctx, readFeed?: FetchText): FastifyInstance {
       (SELECT count(*) FROM messages WHERE direction = 'in' AND created_at > now() - interval '7 days')::int AS received,
       (SELECT count(*) FROM messages WHERE direction = 'out' AND state = 'sent' AND created_at > now() - interval '7 days')::int AS sent,
       (SELECT count(*) FROM messages WHERE state = 'unknown')::int AS unknown,
-      (SELECT count(*) FROM posts p WHERE NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id = p.id))::int AS drafts,
+      (SELECT count(*) FROM posts p WHERE NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id = p.id) AND NOT (p.status = 'approved' AND COALESCE(p.publish_at > now() - interval '60 minutes', false)))::int AS drafts,
+      (SELECT count(*) FROM posts p WHERE p.status = 'approved' AND p.publish_at > now())::int AS scheduled,
       (SELECT count(*) FROM post_targets WHERE state = 'unknown')::int AS posts_unknown,
       (SELECT count(DISTINCT post_id) FROM post_targets WHERE state = 'published' AND published_at > now() - interval '30 days')::int AS published,
       (SELECT count(*) FROM mentions WHERE NOT done)::int AS mentions_open,
@@ -303,7 +304,7 @@ export function buildApp(ctx: Ctx, readFeed?: FetchText): FastifyInstance {
       await q.query('DELETE FROM ad_connections'); // v tej različici en račun
       await q.query('INSERT INTO ad_connections (account_id, name, currency, user_token_enc, expires_at) VALUES ($1,$2,$3,$4,$5)', [a.id, a.name, a.currency, s.user_token_enc, s.token_expires_at]);
       await q.query('DELETE FROM oauth_states WHERE user_id = $1', [req.user!.id]);
-      await audit(q, req.user!.name, 'Oglasi', `Povezan oglasni račun »${a.name}«`);
+      await audit(q, req.user!.name, 'Oglasi', `Povezan oglasni račun »${a.name}«, samo za branje`);
     });
     return {};
   });

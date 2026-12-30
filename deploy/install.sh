@@ -48,6 +48,17 @@ if [ "$(node dist/cli/has-users.js)" = "no" ]; then
   node dist/cli/create-user.js "${U:-aleksa}" owner "${N:-${U:-aleksa}}" || stop "Uporabnika ni bilo mogoče ustvariti. Zaženite skripto znova."
 fi
 mkdir -p tmp; touch tmp/restart.txt
+# Doda samo manjkajoči vrstici in ohrani vse obstoječe; če seznama ni mogoče prebrati, ga ne spreminja.
+add_cron() {
+  local due="*/5 * * * * /bin/bash -c '. $VENV && cd $APP && node dist/cli/publish-due.js' >/dev/null 2>&1" ret="20 3 * * * /bin/bash -c '. $VENV && cd $APP && node dist/cli/retention.js' >/dev/null 2>&1" cur new
+  if cur="$(crontab -l 2>/tmp/cron.$$)" || grep -qi 'no crontab' /tmp/cron.$$; then
+    new="$cur"
+    grep -qF "$APP && node dist/cli/publish-due.js" <<<"$cur" || new="$new"$'\n'"$due"
+    grep -qF "$APP && node dist/cli/retention.js" <<<"$cur" || new="$new"$'\n'"$ret"
+    if [ "$new" = "$cur" ] || printf '%s\n' "$new" | sed '/./,$!d' | crontab - 2>/dev/null; then rm -f /tmp/cron.$$; echo "Zakazane objave in dnevni izbris: nastavljeno (cron)."; return 0; fi
+  fi
+  rm -f /tmp/cron.$$; echo "V cPanel → Cron Jobs dodajte (vsakih 5 minut in enkrat na dan):"; echo "  $due"; echo "  $ret"
+}
 URL="$(sed -n 's/^APP_BASE_URL=//p' .env)"
 echo "== Preverjanje $URL"
 for i in 1 2 3 4 5 6; do
@@ -55,7 +66,7 @@ for i in 1 2 3 4 5 6; do
   if curl -fsS -m 15 "$URL/health" 2>/dev/null | grep -q '"ok":true'; then
     echo; echo "BOT DELA: $URL"
     echo "Za Meto → Webhooks:"; echo "  Callback URL:  $URL/webhooks/meta"; echo "  Verify token:  $(sed -n 's/^META_WEBHOOK_VERIFY_TOKEN=//p' .env)"
-    echo "Cron, enkrat na dan:"; echo "  . $VENV && cd $APP && node dist/cli/retention.js"
+    add_cron
     exit 0
   fi
 done

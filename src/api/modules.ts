@@ -1,8 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { budgetAd, checkAd, major, pauseAd, publishAd, saveAd } from '../core/ads.js';
 import { audit } from '../core/audit.js';
-import { approvePost, createPost, publishPost, refreshMetrics, resolvePost, updatePost } from '../core/content.js';
+import { approvePost, createPost, publishPost, refreshMetrics, resolvePost, unschedulePost, updatePost } from '../core/content.js';
 import { decrypt } from '../core/crypto.js';
 import { AppError, notFound } from '../core/errors.js';
 import type { Ctx } from '../core/inbox.js';
@@ -19,16 +18,17 @@ export function registerModules(app: FastifyInstance, ctx: Ctx, { view, edit, ow
   app.post('/api/comments/sync', edit, async () => { await connected(); const r = await syncComments(ctx); if (r.errors.length && !r.added) throw new AppError(502, r.errors.join(' ')); return r; });
 
   // ── Objave ──
-  const Post = z.object({ body: z.string().max(8000), networks: z.array(Net).max(2).transform((n) => [...new Set(n)]), image: z.string().max(5_600_000).nullable().optional() });
+  const Post = z.object({ body: z.string().max(8000), networks: z.array(Net).max(2).transform((n) => [...new Set(n)]), image: z.string().max(5_600_000).nullable().optional(), publishAt: z.iso.datetime().nullable().optional() });
   app.get('/api/posts', view, async () => ({
     ig: !!(await db.query('SELECT 1 FROM connections WHERE ig_id IS NOT NULL LIMIT 1')).rows.length, connected: !!(await db.query('SELECT 1 FROM connections LIMIT 1')).rows.length,
-    posts: (await db.query(`SELECT p.id, p.body, p.networks, p.status, p.created_by, p.approved_by, p.created_at, p.image IS NOT NULL AS has_image, p.image_key, c.page_name, c.ig_username,
+    posts: (await db.query(`SELECT p.id, p.body, p.networks, p.status, p.created_by, p.approved_by, p.created_at, p.publish_at, p.publish_at < now() - interval '60 minutes' AS late, p.image IS NOT NULL AS has_image, p.image_key, c.page_name, c.ig_username,
       COALESCE((SELECT json_agg(json_build_object('platform', t.platform, 'state', t.state, 'url', t.url, 'error', t.error, 'metrics', t.metrics, 'metrics_at', t.metrics_at, 'published_at', t.published_at) ORDER BY t.platform) FROM post_targets t WHERE t.post_id = p.id), '[]'::json) AS targets
       FROM posts p JOIN connections c ON c.id = p.connection_id ORDER BY p.created_at DESC LIMIT 100`)).rows
   }));
   app.post('/api/posts', { ...edit, bodyLimit: 6_000_000 }, async (r) => ({ id: await createPost(ctx, me(r), Post.parse(r.body)) }));
   app.put('/api/posts/:id', { ...edit, bodyLimit: 6_000_000 }, async (r) => { await updatePost(ctx, me(r), idOf(r), Post.parse(r.body)); return {}; });
   app.post('/api/posts/:id/approve', edit, async (r) => { await approvePost(ctx, me(r), idOf(r)); return {}; });
+  app.post('/api/posts/:id/unschedule', edit, async (r) => { await unschedulePost(ctx, me(r), idOf(r)); return {}; });
   app.post('/api/posts/:id/publish', edit, async (r) => publishPost(ctx, me(r), idOf(r)));
   app.post('/api/posts/:id/resolve', edit, async (r) => { const b = z.object({ platform: Net, published: z.boolean() }).parse(r.body); await resolvePost(ctx, me(r), idOf(r), b.platform, b.published); return {}; });
   app.delete('/api/posts/:id', edit, async (r) => {
@@ -49,7 +49,7 @@ export function registerModules(app: FastifyInstance, ctx: Ctx, { view, edit, ow
     return reply.type('image/jpeg').header('cache-control', 'private, no-cache').send(Buffer.from(p.image));
   });
 
-  // ── Oglasi: pregled ──
+  // ── Oglasi (samo branje) ──
   const cache = new Map<string, { at: number; data: AdReport }>();
   app.get('/api/ads', view, async (r) => {
     const { days } = z.object({ days: z.enum(['7', '30', '90']).default('30').transform(Number) }).parse(r.query);
@@ -64,45 +64,6 @@ export function registerModules(app: FastifyInstance, ctx: Ctx, { view, edit, ow
     cache.set(key, { at: Date.now(), data }); return { account, report: data, at: new Date() };
   });
   app.delete('/api/ads/connection', own, async (r) => { const x = (await db.query('DELETE FROM ad_connections RETURNING name')).rows[0]; cache.clear(); if (x) await audit(db, me(r), 'Oglasi', `Odstranjen oglasni račun »${x.name}«`); return {}; });
-
-  // ── Oglasi: ustvarjanje. Osnutek pripravi urednik, denar potrdi samo lastnik; ustavi lahko oba. ──
-  const Ad = z.object({
-    name: z.string().trim().min(2).max(80), kind: z.enum(['new', 'post']), body: z.string().max(2000).default(''), headline: z.string().max(100).default(''), link: z.url().max(1000).nullable().optional(),
-    image: z.string().max(5_600_000).nullable().optional(), postId: z.string().max(100).nullable().optional(), countries: z.array(z.enum(['SI', 'HR', 'AT', 'IT', 'HU'])).min(1).max(5).transform((c) => [...new Set(c)]),
-    ageMin: z.number().int().min(18).max(65), ageMax: z.number().int().min(18).max(65), instagram: z.boolean(), payor: z.string().trim().min(2).max(200), beneficiary: z.string().trim().min(2).max(200),
-    budget: z.number().positive().max(1_000_000), startAt: z.iso.datetime().nullable(), endAt: z.iso.datetime()
-  });
-  app.get('/api/ads/created', view, async () => {
-    await db.query(`UPDATE ads SET state = 'unknown' WHERE state = 'publishing' AND attempted_at < now() - interval '5 minutes'`);
-    const rows = (await db.query(`SELECT id, name, kind, body, headline, link, image IS NOT NULL AS has_image, source_post_id, source_post_text, countries, age_min, age_max, instagram, payor, beneficiary, budget, currency, start_at, end_at, version, state, paused, error, page_name, account_id, campaign_id, created_by, confirmed_by, published_at FROM ads ORDER BY created_at DESC LIMIT 100`)).rows;
-    const c = (await db.query('SELECT ig_id, page_name FROM connections ORDER BY connected_at LIMIT 1')).rows[0];
-    return { ads: rows.map((a) => ({ ...a, budget: major(a.budget, a.currency) })), max: cfg.AD_MAX_BUDGET, currency: (await db.query('SELECT currency FROM ad_connections LIMIT 1')).rows[0]?.currency ?? null, page: c?.page_name ?? null, ig: !!c?.ig_id };
-  });
-  app.get('/api/ads/page-posts', edit, async () => {
-    const c = (await db.query('SELECT page_id, page_token_enc FROM connections ORDER BY connected_at LIMIT 1')).rows[0];
-    if (!c) throw new AppError(409, 'Najprej povežite stran v Nastavitvah.');
-    try { return await ctx.meta.pagePosts(c.page_id, decrypt(c.page_token_enc, cfg.encryptionKey)); } catch (e) { throw new AppError(502, `Objav strani ni bilo mogoče prebrati. ${(e as Error).message}`); }
-  });
-  app.post('/api/ads/created', { ...edit, bodyLimit: 6_000_000 }, async (r) => ({ id: await saveAd(ctx, me(r), Ad.parse(r.body)) }));
-  app.put('/api/ads/created/:id', { ...edit, bodyLimit: 6_000_000 }, async (r) => ({ id: await saveAd(ctx, me(r), Ad.parse(r.body), idOf(r)) }));
-  app.post('/api/ads/created/:id/publish', own, async (r) => {
-    // Izjava je obvezna: posebne kategorije pri Meti zahtevajo druge nastavitve, politični oglasi v EU niso dovoljeni.
-    const { version } = z.object({ version: z.number().int(), notSpecial: z.literal(true) }).parse(r.body);
-    const state = await publishAd(ctx, me(r), idOf(r), version); cache.clear(); return { state };
-  });
-  app.post('/api/ads/created/:id/check', edit, async (r) => ({ state: await checkAd(ctx, me(r), idOf(r)) }));
-  app.post('/api/ads/created/:id/pause', edit, async (r) => { await pauseAd(ctx, me(r), idOf(r), true); cache.clear(); return {}; });
-  app.post('/api/ads/created/:id/resume', own, async (r) => { await pauseAd(ctx, me(r), idOf(r), false); cache.clear(); return {}; });
-  app.post('/api/ads/created/:id/budget', own, async (r) => { await budgetAd(ctx, me(r), idOf(r), z.object({ amount: z.number().positive().max(1_000_000) }).parse(r.body).amount); return {}; });
-  app.delete('/api/ads/created/:id', edit, async (r) => {
-    if (!(await db.query(`DELETE FROM ads WHERE id = $1 AND state IN ('draft','failed') RETURNING id`, [idOf(r)])).rows.length) throw new AppError(409, 'Izbrisati je mogoče samo osnutek.');
-    await audit(db, me(r), 'Oglasi', 'Izbrisan osnutek oglasa'); return {};
-  });
-  app.get('/api/ads/created/:id/image', view, async (r, reply) => {
-    const p = (await db.query('SELECT image FROM ads WHERE id = $1 AND image IS NOT NULL', [idOf(r)])).rows[0];
-    if (!p) throw notFound('Slika');
-    return reply.type('image/jpeg').header('cache-control', 'private, no-cache').send(Buffer.from(p.image));
-  });
 
   // ── Javne omembe ──
   app.get('/api/mentions', view, async (r) => {

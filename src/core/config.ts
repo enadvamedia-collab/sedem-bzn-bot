@@ -7,7 +7,7 @@ export const SCOPES = {
   page: ['pages_show_list', 'pages_manage_metadata', 'pages_read_engagement', 'pages_messaging', 'pages_read_user_content', 'pages_manage_engagement', 'pages_manage_posts', 'read_insights'],
   instagram: ['instagram_basic', 'instagram_manage_comments', 'instagram_manage_messages', 'instagram_content_publish', 'instagram_manage_insights'],
   portfolio: ['business_management'],
-  ads: ['ads_read', 'ads_management', 'pages_show_list', 'pages_read_engagement', 'business_management']
+  ads: ['ads_read']
 } as const;
 
 const opt = z.string().trim().transform((v) => v || undefined).optional();
@@ -27,8 +27,6 @@ const Env = z.object({
   ANTHROPIC_API_KEY: opt,
   AI_MODEL: z.string().default('claude-sonnet-5-6'),
   RETENTION_MONTHS: z.coerce.number().int().min(1).max(12).default(12),
-  /** Največji skupni proračun enega oglasa, v valuti računa. Varovalka pred tipkarsko napako. */
-  AD_MAX_BUDGET: z.coerce.number().int().min(1).max(100_000).default(500),
   PROFILE_RETENTION_DAYS: z.coerce.number().int().min(1).max(30).default(30)
 });
 export type Config = z.infer<typeof Env> & { metaAppSecret: string; verifyToken: string; encryptionKey: Buffer };

@@ -17,17 +17,6 @@ export type Metrics = Record<'reach' | 'views' | 'reactions' | 'comments' | 'sha
 export interface AdAccount { id: string; name: string; currency: string }
 export interface AdRow { id: string; name: string; status: string; spend: number; impressions: number; clicks: number; leads: number | null }
 export interface AdReport { campaigns: AdRow[]; days: { date: string; spend: number; clicks: number }[] }
-/** tag je naključen del imena kampanje; po njem kampanjo najdemo tudi, če odgovor Mete ni prispel. */
-export interface AdInput {
-  accountId: string; token: string; pageId: string; instagramId: string | null; name: string; tag: string;
-  creative: { kind: 'new'; text: string; headline: string; link: string; image: Buffer } | { kind: 'post'; postId: string };
-  countries: string[]; ageMin: number; ageMax: number; payor: string; beneficiary: string; budget: number; startAt: Date | null; endAt: Date;
-}
-export interface AdIds { campaignId: string; adsetId: string; adId: string }
-export type AdResult = { kind: 'sent'; ids: AdIds } | { kind: 'failed'; reason: string } | { kind: 'unknown' };
-/** none: kampanje z ustreznim imenom ni. */
-export type AdState = 'active' | 'paused' | 'none';
-export interface PagePost { id: string; text: string; url: string | null; at: string }
 /** Komentar, prebran s strani; enak dogodek kot pri webhooku, z objavo. */
 export interface PulledComment { event: InboundEvent; postText: string | null; postUrl: string | null }
 export interface MetaApi {
@@ -39,11 +28,6 @@ export interface MetaApi {
   comments(i: { platform: 'facebook' | 'instagram'; accountId: string; username: string | null; token: string; since: Date }): Promise<PulledComment[]>;
   adAccounts(token: string): Promise<AdAccount[]>;
   adReport(accountId: string, token: string, days: number): Promise<AdReport>;
-  adCreate(i: AdInput, onCampaign: (id: string) => Promise<void>): Promise<AdResult>;
-  adFind(accountId: string, token: string, campaignId: string | null, tag: string): Promise<{ state: AdState; id: string | null }>;
-  adSetState(campaignId: string, token: string, to: 'ACTIVE' | 'PAUSED' | 'DELETED'): Promise<void>;
-  adSetBudget(adsetId: string, token: string, budget: number): Promise<void>;
-  pagePosts(pageId: string, token: string): Promise<PagePost[]>;
   pages(userToken: string): Promise<MetaPage[]>;
   subscribe(page: MetaPage): Promise<void>;
   unsubscribe(pageId: string, token: string): Promise<void>;
@@ -53,7 +37,7 @@ export interface MetaApi {
 
 const WINDOW = new Set([2018278, 2534022, 2018065]);
 const GONE = new Set([551, 2018001]);
-interface GraphErr { code?: number; error_subcode?: number; message?: string; error_user_title?: string; error_user_msg?: string }
+interface GraphErr { code?: number; error_subcode?: number; message?: string }
 
 export function explainError(e: GraphErr): string {
   if (e.error_subcode && WINDOW.has(e.error_subcode)) return 'Minilo je več kot 24 ur od zadnjega sporočila osebe, zato Meta odgovora ne dovoli.';
@@ -65,15 +49,6 @@ export function explainError(e: GraphErr): string {
   return `Meta je zahtevo zavrnila (koda ${e.code ?? '?'}).`;
 }
 
-/** Pri oglasih Metina razlaga pove, katero polje je treba popraviti. */
-export function explainAdError(e: GraphErr): string {
-  if (e.error_subcode === 1885183) return 'Dokler aplikacija v Meti ni objavljena (Live), nove vsebine ni mogoče oglaševati. Izberite obstoječo objavo, ki ni bila objavljena iz te aplikacije.';
-  if (e.error_user_msg) return `Meta: ${e.error_user_msg}`.slice(0, 400);
-  if (e.code === 190 || e.code === 102) return 'Povezava z oglasnim računom je potekla. Lastnik jo mora obnoviti v Nastavitvah.';
-  if (e.code === 10 || (e.code && e.code >= 200 && e.code < 300)) return 'Aplikacija nima dovoljenja za ustvarjanje oglasov. V Nastavitvah znova povežite oglasni račun.';
-  return explainError(e);
-}
-
 export class GraphApi implements MetaApi {
   private readonly base: string;
   constructor(private readonly cfg: Config, private readonly fetchImpl: typeof fetch = fetch) {
@@ -82,13 +57,13 @@ export class GraphApi implements MetaApi {
   private proof(token: string) { return hmacHex(token, this.cfg.metaAppSecret); }
 
   /** Žeton gre vedno v glavo, nikoli v naslov. En poskus, brez samodejnega ponavljanja. */
-  private async call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, token: string, params: Record<string, unknown> = {}, timeout = 15_000): Promise<T> {
+  private async call<T>(method: 'GET' | 'POST' | 'DELETE', path: string, token: string, params: Record<string, unknown> = {}): Promise<T> {
     const url = new URL(`${this.base}/${path}`);
     url.searchParams.set('appsecret_proof', this.proof(token));
     if (method !== 'POST') for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
     const res = await this.fetchImpl(url, {
       method, headers: { authorization: `Bearer ${token}`, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
-      ...(method === 'POST' ? { body: JSON.stringify(params) } : {}), signal: AbortSignal.timeout(timeout)
+      ...(method === 'POST' ? { body: JSON.stringify(params) } : {}), signal: AbortSignal.timeout(15_000)
     });
     const body: any = await res.json().catch(() => null);
     if (!res.ok) throw Object.assign(new Error(body?.error ? explainError(body.error) : `HTTP ${res.status}`), { status: res.status, graph: body?.error as GraphErr | undefined });
@@ -253,62 +228,6 @@ export class GraphApi implements MetaApi {
       days: daily.map((d) => ({ date: d.date_start, spend: Number(d.spend ?? 0), clicks: Number(d.inline_link_clicks ?? 0) }))
     };
   }
-
-  async pagePosts(pageId: string, token: string): Promise<PagePost[]> {
-    const r = await this.call<any>('GET', `${encodeURIComponent(pageId)}/published_posts`, token, { limit: 30, fields: 'id,message,permalink_url,created_time,is_eligible_for_promotion' });
-    return (r.data ?? []).filter((p: any) => p.is_eligible_for_promotion !== false).map((p: any) => ({ id: String(p.id), text: String(p.message ?? '').slice(0, 300), url: p.permalink_url ?? null, at: p.created_time }));
-  }
-  /**
-   * Vse nastane pod ustavljeno kampanjo, zato se do zadnjega koraka ne more porabiti nič.
-   * Kampanjo vključi šele zadnji klic; le njegov izid je lahko neznan in takrat stanje preberemo.
-   */
-  async adCreate(i: AdInput, onCampaign: (id: string) => Promise<void>): Promise<AdResult> {
-    const acc = `act_${encodeURIComponent(i.accountId)}`, post = async (path: string, body: Record<string, unknown>, timeout?: number) => {
-      const r = await this.call<any>('POST', path, i.token, body, timeout); return r;
-    };
-    const idOf = (r: any) => { if (!r?.id) throw new Error('brez id'); return String(r.id); };
-    const isPost = i.creative.kind === 'post', name = `${i.name} [${i.tag}]`;
-    let campaignId: string | null = null, adsetId: string, adId: string;
-    try {
-      let hash: string | undefined;
-      if (i.creative.kind === 'new') {
-        const r = await post(`${acc}/adimages`, { bytes: i.creative.image.toString('base64') }, 60_000);
-        hash = (Object.values(r?.images ?? {})[0] as any)?.hash; if (!hash) throw new Error('brez slike');
-      }
-      campaignId = idOf(await post(`${acc}/campaigns`, { name, objective: isPost ? 'OUTCOME_ENGAGEMENT' : 'OUTCOME_TRAFFIC', status: 'PAUSED', special_ad_categories: [], is_adset_budget_sharing_enabled: false }, 30_000));
-      await onCampaign(campaignId);
-      adsetId = idOf(await post(`${acc}/adsets`, {
-        name, campaign_id: campaignId, status: 'ACTIVE', lifetime_budget: i.budget, billing_event: 'IMPRESSIONS', bid_strategy: 'LOWEST_COST_WITHOUT_CAP',
-        optimization_goal: isPost ? 'POST_ENGAGEMENT' : 'LINK_CLICKS', ...(isPost ? { destination_type: 'ON_POST' } : {}),
-        ...(i.startAt ? { start_time: i.startAt.toISOString() } : {}), end_time: i.endAt.toISOString(), dsa_payor: i.payor, dsa_beneficiary: i.beneficiary,
-        targeting: { geo_locations: { countries: i.countries }, age_min: i.ageMin, age_max: i.ageMax, targeting_automation: { advantage_audience: 0 }, publisher_platforms: i.instagramId ? ['facebook', 'instagram'] : ['facebook'] }
-      }, 30_000));
-      const creative = i.creative.kind === 'post' ? { object_story_id: i.creative.postId, ...(i.instagramId ? { instagram_user_id: i.instagramId } : {}) }
-        : { object_story_spec: { page_id: i.pageId, ...(i.instagramId ? { instagram_user_id: i.instagramId } : {}), link_data: { link: i.creative.link, message: i.creative.text, name: i.creative.headline, image_hash: hash, call_to_action: { type: 'LEARN_MORE', value: { link: i.creative.link } } } } };
-      const creativeId = idOf(await post(`${acc}/adcreatives`, { name, ...creative }, 30_000));
-      adId = idOf(await post(`${acc}/ads`, { name, adset_id: adsetId, creative: { creative_id: creativeId }, status: 'ACTIVE' }, 30_000));
-    } catch (e: any) {
-      if (campaignId) await this.adSetState(campaignId, i.token, 'DELETED').catch(() => undefined); // ostane kvečjemu ustavljena kampanja
-      return { kind: 'failed', reason: e.graph ? explainAdError(e.graph) : 'Meta ni odgovorila pravočasno. Oglas ni bil vključen, poskusite znova.' };
-    }
-    const ids = { campaignId, adsetId, adId };
-    try { await this.adSetState(campaignId, i.token, 'ACTIVE'); return { kind: 'sent', ids }; } catch (e: any) {
-      if (this.outcome(e).kind === 'failed') { await this.adSetState(campaignId, i.token, 'DELETED').catch(() => undefined); return { kind: 'failed', reason: explainAdError(e.graph) }; }
-      const now = await this.adFind(i.accountId, i.token, campaignId, i.tag).catch(() => null);
-      return now?.state === 'active' ? { kind: 'sent', ids } : { kind: 'unknown' };
-    }
-  }
-  async adFind(accountId: string, token: string, campaignId: string | null, tag: string): Promise<{ state: AdState; id: string | null }> {
-    const state = (s: unknown): AdState => (s === 'ACTIVE' ? 'active' : s === 'PAUSED' ? 'paused' : 'none');
-    if (campaignId) { const r = await this.call<any>('GET', encodeURIComponent(campaignId), token, { fields: 'status' }); return { state: state(r.status), id: campaignId }; }
-    const r = await this.call<any>('GET', `act_${encodeURIComponent(accountId)}/campaigns`, token, { fields: 'id,status', filtering: JSON.stringify([{ field: 'name', operator: 'CONTAIN', value: tag }]) });
-    const c = r.data?.[0]; return c ? { state: state(c.status), id: String(c.id) } : { state: 'none', id: null };
-  }
-  async adSetState(campaignId: string, token: string, to: 'ACTIVE' | 'PAUSED' | 'DELETED') { await this.adCall(campaignId, token, { status: to }); }
-  async adSetBudget(adsetId: string, token: string, budget: number) { await this.adCall(adsetId, token, { lifetime_budget: budget }); }
-  private async adCall(id: string, token: string, body: Record<string, unknown>) {
-    try { await this.call('POST', encodeURIComponent(id), token, body, 30_000); } catch (e: any) { if (e.graph) e.message = explainAdError(e.graph); throw e; }
-  }
 }
 
 /** Demo: nič ne zapusti računalnika. */
@@ -330,18 +249,6 @@ export class FakeApi implements MetaApi {
     return { campaigns: [c('1', 'Sončne elektrarne – vloge', 'ACTIVE', 9.4, 2100, 41, 2), c('2', 'Toplotne črpalke', 'ACTIVE', 6.1, 1900, 12, 1), c('3', 'Prepoznavnost', 'PAUSED', 2.2, 1500, 9, null)],
       days: Array.from({ length: days }, (_, n) => ({ date: new Date(Date.now() - (days - n) * 86_400_000).toISOString().slice(0, 10), spend: +(17.7 + 4 * Math.sin(n / 2)).toFixed(2), clicks: Math.round(62 + 14 * Math.sin(n / 3)) })) };
   }
-  ads: AdInput[] = [];
-  adCalls: string[] = [];
-  nextAd: AdResult | null = null;
-  adNow: AdState = 'active';
-  async adCreate(i: AdInput, onCampaign: (id: string) => Promise<void>): Promise<AdResult> {
-    this.ads.push(i); const n = ++this.n; await onCampaign(`demo-c${n}`);
-    const r = this.nextAd ?? { kind: 'sent' as const, ids: { campaignId: `demo-c${n}`, adsetId: `demo-s${n}`, adId: `demo-a${n}` } }; this.nextAd = null; return r;
-  }
-  async adFind(_a: string, _t: string, campaignId: string | null) { return { state: this.adNow, id: campaignId }; }
-  async adSetState(id: string, _t: string, to: string) { this.adCalls.push(`${id}:${to}`); }
-  async adSetBudget(id: string, _t: string, budget: number) { this.adCalls.push(`${id}:${budget}`); }
-  async pagePosts(): Promise<PagePost[]> { return [{ id: 'demo-page_1', text: 'Kako do sončne elektrarne v treh korakih', url: null, at: new Date().toISOString() }]; }
   async pages(): Promise<MetaPage[]> { return [{ id: 'demo-page', name: 'Demo stran', token: 'demo-page-token', igId: 'demo-ig', igUsername: 'demo.stran' }]; }
   async subscribe() { /* demo */ }
   async unsubscribe() { /* demo */ }

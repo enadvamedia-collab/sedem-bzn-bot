@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { loadConfig } from '../src/core/config.js';
+import { publishDue } from '../src/core/content.js';
 import { isPublicIp, matches, parseFeed } from '../src/core/mentions.js';
 import { GraphApi } from '../src/meta/graph.js';
 import { dedupeKeyOf } from '../src/meta/webhook.js';
@@ -101,5 +102,34 @@ describe('Graph API za nove module', () => {
     const now = new Date().toISOString();
     const [c] = await api(() => js(200, { data: [{ id: 'POST', message: 'O', comments: { data: [{ id: 'c1', message: 'x', from: { id: 'U1', name: 'Ana' }, created_time: now }, { id: 'star', message: 'y', created_time: '2020-01-01T00:00:00Z' }] } }] })).comments({ platform: 'facebook', accountId: 'P1', username: null, token: 'T', since: new Date(Date.now() - 1e6) });
     const { parseWebhook } = await import('../src/meta/webhook.js'); expect(c!.event.dedupeKey).toBe(parseWebhook(fbComment('c1', 'x')).events[0]!.dedupeKey);
+  });
+});
+
+describe('zakazane objave', () => {
+  const at = (min: number) => new Date(Date.now() + min * 60_000).toISOString();
+  const make = async (publishAt: string | null = at(60)) => (await editor('POST', '/api/posts', { body: 'Pozdrav', networks: ['facebook'], publishAt })).json().id as string;
+  const move = (id: string, min: number) => t.db.query('UPDATE posts SET publish_at = $2 WHERE id = $1', [id, at(min)]);
+  const get = async (id: string) => (await editor('GET', '/api/posts')).json().posts.find((p: any) => p.id === id);
+  it('objavi samo potrjeno, ob času in enkrat', async () => {
+    const id = await make(), draft = await make(); await editor('POST', `/api/posts/${id}/approve`);
+    expect(await publishDue(t.ctx)).toBe(0); await move(id, -2); await move(draft, -2);
+    await Promise.all([publishDue(t.ctx), publishDue(t.ctx)]); await publishDue(t.ctx);
+    expect(t.meta.published).toHaveLength(1); expect((await get(id)).targets[0].state).toBe('published'); expect((await get(draft)).targets).toEqual([]);
+    expect((await owner('GET', '/api/summary')).json().recent[0].actor).toBe('Samodejno (potrdil: editor)');
+  });
+  it('preteklega časa ne sprejme in ga ne potrdi', async () => {
+    expect((await editor('POST', '/api/posts', { body: 'a', networks: ['facebook'], publishAt: at(-5) })).statusCode).toBe(400);
+    const id = await make(); await move(id, -5); expect((await editor('POST', `/api/posts/${id}/approve`)).statusCode).toBe(400);
+  });
+  it('zamujenega termina, preklica in spremembe ne objavi', async () => {
+    const [late, off, edited] = [await make(), await make(), await make()]; for (const i of [late, off, edited]) await editor('POST', `/api/posts/${i}/approve`);
+    await move(late, -61); expect((await get(late)).late).toBe(true);
+    expect((await editor('POST', `/api/posts/${off}/unschedule`)).statusCode).toBe(200); expect(await get(off)).toMatchObject({ status: 'draft', publish_at: null });
+    await editor('PUT', `/api/posts/${edited}`, { body: 'Novo', networks: ['facebook'], publishAt: at(5) }); await move(edited, -1);
+    expect(await publishDue(t.ctx)).toBe(0); expect(t.meta.published).toHaveLength(0);
+  });
+  it('po zavrnitvi ali neznanem izidu ne poskuša sam znova', async () => {
+    for (const next of [{ kind: 'failed', reason: 'x' }, { kind: 'unknown' }] as const) { const id = await make(); await editor('POST', `/api/posts/${id}/approve`); await move(id, -1); t.meta.next = next; await publishDue(t.ctx); await publishDue(t.ctx); expect((await get(id)).targets[0].state).toBe(next.kind); }
+    expect(t.meta.published).toHaveLength(2);
   });
 });

@@ -1,6 +1,7 @@
 import { makeSuggester } from '../ai/suggest.js';
 import { loadConfig, loadDotEnv } from '../core/config.js';
 import type { Ctx } from '../core/inbox.js';
+import { publishDue } from '../core/content.js';
 import { syncMentions } from '../core/mentions.js';
 import { syncComments } from '../core/sync.js';
 import { runRetention } from '../core/retention.js';
@@ -22,6 +23,8 @@ export async function start(db?: Db) {
   const clean = () => runRetention(d, cfg).catch((e) => log('brisanje ni uspelo', { error: String(e?.message ?? e).slice(0, 120) }));
   setTimeout(clean, 10_000).unref();
   setInterval(clean, 6 * 3600_000).unref();
+  // Zakazane objave: v produkciji jih proži tudi cron (publish-due), ker gostovanje aplikacijo lahko uspava.
+  setInterval(() => publishDue(ctx).catch((e) => log('razpored ni uspel', { error: String(e?.message ?? e).slice(0, 120) })), 30_000).unref();
   // Teče, dokler je aplikacija prebujena; uporabnik lahko osveži tudi ročno.
   if (cfg.APP_MODE === 'live') {
     setInterval(() => syncComments(ctx).catch(() => undefined), 3 * 60_000).unref();
