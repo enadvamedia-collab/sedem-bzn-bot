@@ -303,7 +303,7 @@ export function buildApp(ctx: Ctx, readFeed?: FetchText): FastifyInstance {
       await q.query('DELETE FROM ad_connections'); // v tej različici en račun
       await q.query('INSERT INTO ad_connections (account_id, name, currency, user_token_enc, expires_at) VALUES ($1,$2,$3,$4,$5)', [a.id, a.name, a.currency, s.user_token_enc, s.token_expires_at]);
       await q.query('DELETE FROM oauth_states WHERE user_id = $1', [req.user!.id]);
-      await audit(q, req.user!.name, 'Oglasi', `Povezan oglasni račun »${a.name}«, samo za branje`);
+      await audit(q, req.user!.name, 'Oglasi', `Povezan oglasni račun »${a.name}«`);
     });
     return {};
   });

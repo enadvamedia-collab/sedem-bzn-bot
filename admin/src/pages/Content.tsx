@@ -8,7 +8,7 @@ const NET: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagra
 const METRIC: [string, string][] = [['reach', 'Doseg'], ['views', 'Ogledi'], ['reactions', 'Odzivi'], ['comments', 'Komentarji'], ['shares', 'Delitve']];
 
 /** Meta sprejema JPEG; pretvorba v brskalniku odstrani tudi podatke o lokaciji v fotografiji. */
-async function toJpeg(file: File): Promise<{ b64: string; ratio: number }> {
+export async function toJpeg(file: File): Promise<{ b64: string; ratio: number }> {
   const img = await createImageBitmap(file).catch(() => { throw new Error('Te slike ni mogoče odpreti. Uporabite JPG ali PNG.'); });
   const k = Math.min(1, 1440 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
   const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);

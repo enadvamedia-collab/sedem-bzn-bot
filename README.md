@@ -6,7 +6,7 @@ Ena aplikacija za Facebook in Instagram. BZN pomeni Borzen. Štirje deli:
 | --- | --- | --- |
 | Comment Bot | zbere komentarje in sporočila, pripravi odgovor iz odobrenega znanja | pošlje vsak odgovor |
 | Content Bot | osnutek, objava na Facebooku in Instagramu, statistika | potrdi in objavi |
-| Ads Bot | poraba, kliki, leadi po kampanjah na Meti, **samo branje** | vse spremembe v Ads Managerju |
+| Ads Bot | poraba, kliki, leadi; priprava oglasa in objava takoj ali ob izbranem času | lastnik potrdi vsak oglas in znesek |
 | Javne omembe | članki iz izbranih virov RSS s ključnimi besedami | oceni ton |
 
 To je minimalna različica za testiranje in Meta App Review. Ni še: načrtovanja objav vnaprej, videa, ustvarjanja besedil in slik z AI, Google Ads, TikToka, LinkedIna. Objav drugih ljudi na Facebooku in Instagramu Meta ne omogoča iskati.
@@ -36,6 +36,15 @@ Odpri http://127.0.0.1:3200. Uporabnik je `admin`, geslo se izpiše v terminalu 
 - izbris podatkov posamezne osebe na zahtevo
 - dnevnik aktivnosti brez besedil sporočil
 
+## Oglasi
+
+- Urednik pripravi osnutek, lastnik potrdi natanko to različico. Ustavi lahko oba.
+- Skupni proračun je omejen z `AD_MAX_BUDGET` (privzeto 500 na oglas), konec je obvezen. Meta skupnega proračuna ne preseže.
+- Vse nastane pod ustavljeno kampanjo; vključi jo šele zadnji klic. Neznan izid razreši gumb »Preveri pri Meti«.
+- Začetek ob izbranem času izvede Meta, aplikaciji takrat ni treba delovati.
+- Dokler aplikacija v Meti ni Live, nove vsebine ni mogoče oglaševati, samo obstoječo objavo, ki ni nastala v tej aplikaciji.
+- Posebne kategorije (zaposlovanje, nepremičnine, finance, politika in družbena vprašanja) niso podprte.
+
 ## Zagon v živo
 
 Nastavitve so opisane v `.env.example`. Potrebni so PostgreSQL, javni naslov https in podatki Meta aplikacije. Skrivnosti nikoli ne gredo v repozitorij ali klepet.
@@ -61,7 +70,7 @@ Dovoljenja, ki jih zahteva prijava (`SCOPES` v `src/core/config.ts`), morajo bit
 - stran: `pages_show_list`, `pages_manage_metadata`, `pages_read_engagement`, `pages_messaging`, `pages_read_user_content`, `pages_manage_engagement`, `pages_manage_posts`, `read_insights`
 - Instagram (izbirno): `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`, `instagram_content_publish`, `instagram_manage_insights`
 - stran v portfelju (izbirno): `business_management`
-- oglasi: `ads_read`
+- oglasi: `ads_read`, `ads_management`, `pages_show_list`, `pages_read_engagement`, `business_management`
 
 Preden bot odgovarja v imenu stranke, mora za to obstajati njeno soglasje ali pogodba.
 
