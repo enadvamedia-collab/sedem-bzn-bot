@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useData } from '../api';
 import { Empty, Loading, when } from '../ui';
-const AREAS = ['', 'Sporočila', 'Znanje', 'Nastavitve', 'Zasebnost', 'Prijava'];
+const AREAS = ['', 'Sporočila', 'Objave', 'Oglasi', 'Omembe', 'Znanje', 'Nastavitve', 'Zasebnost', 'Prijava'];
 export function Log() {
   const [area, setArea] = useState(''); const { data, error, reload } = useData<any[]>(`/api/audit?area=${encodeURIComponent(area)}`);
   return <><div className="pagehead"><h1>Dnevnik aktivnosti</h1><p>Kdo je kaj naredil. Besedil sporočil tukaj ni.</p></div>

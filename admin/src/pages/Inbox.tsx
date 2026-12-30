@@ -1,18 +1,18 @@
 import { AlertTriangle, ArrowLeft, Check, ExternalLink, FileText, MoreHorizontal, Paperclip, Pencil, Plus, RefreshCw, Search, Send, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api, useData, type Me } from '../api';
-import { ago, Avatar, Badge, Confirm, Empty, Loading, Modal, PlatformIcon, useAction, when, who } from '../ui';
+import { ago, Avatar, Badge, Confirm, Empty, Loading, Modal, PlatformIcon, useAction, useToast, when, who } from '../ui';
 
 const STATUS: Record<string, [string, any]> = { waiting: ['Čaka na odgovor', 'amber'], answered: ['Odgovorjeno', 'green'], closed: ['Zaključeno', 'gray'] };
 const TABS = [['all', 'Vsa'], ['waiting', 'Za odgovor'], ['answered', 'Zaključena']] as const;
 
 export function Inbox({ id, me, demo, changed }: { id?: string; me: Me; demo: boolean; changed: () => void }) {
-  const [tab, setTab] = useState<string>('all'); const [text, setText] = useState(''); const [search, setSearch] = useState(''); const [sim, setSim] = useState(false);
+  const [tab, setTab] = useState<string>('all'); const [text, setText] = useState(''); const [search, setSearch] = useState(''); const [sim, setSim] = useState(false); const { busy, run } = useAction(); const toast = useToast();
   useEffect(() => { const t = setTimeout(() => setSearch(text), 250); return () => clearTimeout(t); }, [text]);
   const list = useData<any[]>(`/api/conversations?status=${tab}&search=${encodeURIComponent(search)}`, 8000);
   const refresh = () => { void list.reload(); changed(); };
   return <>
-    <div className="pagehead"><h1>Sporočila</h1><p>Predlog pripravi bot, pošljete ga vi.</p>{demo && me.role !== 'viewer' && <button className="btn" onClick={() => setSim(true)}><Plus /> Testno sporočilo</button>}</div>
+    <div className="pagehead"><h1>Sporočila</h1><p>Predlog pripravi bot, pošljete ga vi.</p>{me.role !== 'viewer' && <button className="btn" disabled={busy} onClick={() => run(async () => { const r = await api('POST', '/api/comments/sync'); refresh(); toast(r.errors.length ? r.errors.join(' ') : r.added ? `Novih komentarjev: ${r.added}.` : 'Ni novih komentarjev.', r.errors.length > 0); })}><RefreshCw /> {busy ? 'Preverjam …' : 'Preveri komentarje'}</button>}{demo && me.role !== 'viewer' && <button className="btn" onClick={() => setSim(true)}><Plus /> Testno sporočilo</button>}</div>
     <div className={`inbox${id ? ' has' : ''}`}>
       <section className="list" aria-label="Pogovori">
         <div className="seg" role="group" aria-label="Prikaz">{TABS.map(([k, l]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</div>

@@ -22,6 +22,10 @@ export interface InboundEvent {
   dedupeKey: string;
 }
 
+/** Webhook in branje s strani dasta isti ključ, zato se komentar nikoli ne shrani dvakrat. */
+export const dedupeKeyOf = (e: Omit<InboundEvent, 'dedupeKey'>) =>
+  sha256([e.platform, e.accountId, e.kind, e.action, e.externalId, e.action === 'edit' ? sha256(e.text ?? '') : ''].join('|'));
+
 const id = z.union([z.string().min(1).max(256), z.number().int().nonnegative()]).transform(String);
 const from = z.object({ id, name: z.string().optional(), username: z.string().optional() }).optional();
 const FbComment = z.object({
@@ -57,7 +61,7 @@ export function parseWebhook(payload: unknown): { events: InboundEvent[]; ignore
   const events: InboundEvent[] = [];
   let ignored = 0;
   const add = (e: Omit<InboundEvent, 'dedupeKey' | 'platform'>) =>
-    events.push({ ...e, platform, dedupeKey: sha256([platform, e.accountId, e.kind, e.action, e.externalId, e.action === 'edit' ? sha256(e.text ?? '') : ''].join('|')) });
+    events.push({ ...e, platform, dedupeKey: dedupeKeyOf({ ...e, platform }) });
 
   for (const raw of env.data.entry) {
     const entry = Entry.safeParse(raw);

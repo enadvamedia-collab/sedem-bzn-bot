@@ -6,6 +6,10 @@ Small Fastify + PostgreSQL + React app. Read `README.md` first. UI text is Slove
 | --- | --- |
 | Webhook parsing, Graph calls | `src/meta` |
 | Storing events, sending, suggestions | `src/core/inbox.ts` |
+| Pulling comments from Graph | `src/core/sync.ts` |
+| Posts: draft, approve, publish, metrics | `src/core/content.ts` |
+| Public mentions (RSS) | `src/core/mentions.ts` |
+| Routes for content, ads, mentions | `src/api/modules.ts` |
 | Data retention and erasure | `src/core/retention.ts` |
 | Routes, login, roles | `src/api/app.ts` |
 | Interface | `admin/src` |
@@ -14,6 +18,10 @@ Small Fastify + PostgreSQL + React app. Read `README.md` first. UI text is Slove
 
 - A person sends every reply. Do not add automatic sending without the owner's explicit approval.
 - A send is attempted once. An unclear result becomes `unknown` and blocks further sends until a person checks. Never retry it automatically.
+- A post is published only after approval, once per network; `unknown` works as for replies.
+- Ads are read-only (`ads_read`). Do not add campaign changes without the owner's explicit approval.
+- The comment pull window (14 days) must stay shorter than the 30-day `seen_events` retention, or erased people come back.
+- Feed URLs are user input: keep the public-IP check in `fetchFeed`. Missing metrics stay `null`, never 0.
 - Retention must match the published policy at https://sedem.biz/sedem-bot-zasebnost/ (12 months, 30 days). Change both or neither.
 - Never put message text, names or tokens in logs or `audit_log`. Redact text before any AI call.
 - Page tokens stay encrypted; no API response may contain one.

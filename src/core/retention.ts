@@ -15,6 +15,7 @@ export async function runRetention(db: Db, cfg: Pick<Config, 'RETENTION_MONTHS' 
     await q.query('DELETE FROM seen_events WHERE seen_at < $1', [profileCut]);
     await q.query('DELETE FROM sessions WHERE expires_at < $1', [now]);
     await q.query('DELETE FROM oauth_states WHERE expires_at < $1', [now]);
+    await q.query('DELETE FROM mentions WHERE published_at < $1', [cut]);
     await q.query('DELETE FROM audit_log WHERE at < $1', [cut]);
     await q.query(`INSERT INTO job_runs (name, last_run, detail) VALUES ('retention',$1,$2) ON CONFLICT (name) DO UPDATE SET last_run = EXCLUDED.last_run, detail = EXCLUDED.detail`, [now, `${messages} sporočil, ${profiles} profilov`]);
     return { messages, profiles };

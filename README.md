@@ -1,8 +1,15 @@
 # Sedem BZN Bot
 
-Aplikacija za odgovarjanje na komentarje in zasebna sporočila na Facebooku in Instagramu. BZN pomeni Borzen. Bot pripravi predlog iz odobrenega znanja, **vsak odgovor pošlje človek**.
+Ena aplikacija za Facebook in Instagram. BZN pomeni Borzen. Štirje deli:
 
-To je prva, mala različica, namenjena testiranju in posnetku za Meta App Review. Objav, oglasov, TikToka, LinkedIna in javnih omemb še ni.
+| Del | Kaj naredi | Kaj odloči človek |
+| --- | --- | --- |
+| Comment Bot | zbere komentarje in sporočila, pripravi odgovor iz odobrenega znanja | pošlje vsak odgovor |
+| Content Bot | osnutek, objava na Facebooku in Instagramu, statistika | potrdi in objavi |
+| Ads Bot | poraba, kliki, leadi po kampanjah na Meti, **samo branje** | vse spremembe v Ads Managerju |
+| Javne omembe | članki iz izbranih virov RSS s ključnimi besedami | oceni ton |
+
+To je minimalna različica za testiranje in Meta App Review. Ni še: načrtovanja objav vnaprej, videa, ustvarjanja besedil in slik z AI, Google Ads, TikToka, LinkedIna. Objav drugih ljudi na Facebooku in Instagramu Meta ne omogoča iskati.
 
 ## Zagon na računalniku (demo)
 
@@ -19,7 +26,10 @@ Odpri http://127.0.0.1:3200. Uporabnik je `admin`, geslo se izpiše v terminalu 
 
 - ena prijava, vloge Lastnik, Urednik in Bralec
 - povezava strani prek prijave s Facebookom (Nastavitve)
-- sprejem komentarjev in sporočil s preverjanjem Metinega podpisa
+- sprejem komentarjev in sporočil s preverjanjem Metinega podpisa; komentarje bere tudi neposredno (vsake 3 minute in na gumb), ker jih Meta pred objavo aplikacije ne pošilja
+- objava s potrditvijo; neznan izid ustavi ponovitev, dokler ga človek ne preveri
+- oglasni račun se poveže ločeno od strani; povezava poteče približno po 60 dneh
+- omembe preveri vsako uro; vire doda uporabnik
 - predlog odgovora z viri; brez AI ali s Claude (`AI_PROVIDER=anthropic`, plačljivo)
 - pošiljanje z zaščito pred podvojenim odgovorom
 - samodejni izbris: sporočila po 12 mesecih, imena in slike 30 dni po zadnji uporabi
@@ -45,6 +55,13 @@ V Meti (aplikacija Sedem BZN Bot):
 | Facebook Login for Business → Valid OAuth Redirect URIs | `https://<naslov>/api/meta/callback` |
 | Webhooks → Page: `feed`, `messages`, `message_echoes` | `https://<naslov>/webhooks/meta` |
 | Webhooks → Instagram: `comments`, `messages` | `https://<naslov>/webhooks/meta` |
+
+Dovoljenja, ki jih zahteva prijava (`SCOPES` v `src/core/config.ts`), morajo biti dodana v Meti, sicer Facebook javi »Invalid Scopes«:
+
+- stran: `pages_show_list`, `pages_manage_metadata`, `pages_read_engagement`, `pages_messaging`, `pages_read_user_content`, `pages_manage_engagement`, `pages_manage_posts`, `read_insights`
+- Instagram (izbirno): `instagram_basic`, `instagram_manage_comments`, `instagram_manage_messages`, `instagram_content_publish`, `instagram_manage_insights`
+- stran v portfelju (izbirno): `business_management`
+- oglasi: `ads_read`
 
 Preden bot odgovarja v imenu stranke, mora za to obstajati njeno soglasje ali pogodba.
 

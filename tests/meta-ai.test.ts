@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AnthropicSuggester, LocalSuggester } from '../src/ai/suggest.js';
-import { loadConfig } from '../src/core/config.js';
+import { loadConfig, SCOPES } from '../src/core/config.js';
 import { GraphApi } from '../src/meta/graph.js';
 import { setup, fbComment } from './helpers.js';
 
@@ -26,7 +26,7 @@ describe('Graph API', () => {
     ['prekinitev', () => { throw new Error('net'); }, 'unknown']
   ])('%s', async (_n, f, kind) => { expect((await new GraphApi(cfg, (async () => f()) as any).send(base)).kind).toBe(kind); });
   it('prijavni naslov vsebuje samo potrebna dovoljenja', () => {
-    const u = new URL(new GraphApi(cfg).loginUrl('st')); expect(u.searchParams.get('redirect_uri')).toBe('https://bot.example/api/meta/callback'); expect(u.searchParams.get('scope')).not.toContain('ads');
+    const u = new URL(new GraphApi(cfg).loginUrl('st', SCOPES.page)); expect(u.searchParams.get('redirect_uri')).toBe('https://bot.example/api/meta/callback'); expect(u.searchParams.get('scope')).not.toContain('ads');
   });
 });
 

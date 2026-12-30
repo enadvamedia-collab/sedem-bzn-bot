@@ -1,6 +1,8 @@
 import { makeSuggester } from '../ai/suggest.js';
 import { loadConfig, loadDotEnv } from '../core/config.js';
 import type { Ctx } from '../core/inbox.js';
+import { syncMentions } from '../core/mentions.js';
+import { syncComments } from '../core/sync.js';
 import { runRetention } from '../core/retention.js';
 import { connectLocal, connectPg, type Db } from '../db/db.js';
 import { FakeApi, GraphApi } from '../meta/graph.js';
@@ -20,6 +22,11 @@ export async function start(db?: Db) {
   const clean = () => runRetention(d, cfg).catch((e) => log('brisanje ni uspelo', { error: String(e?.message ?? e).slice(0, 120) }));
   setTimeout(clean, 10_000).unref();
   setInterval(clean, 6 * 3600_000).unref();
+  // Teče, dokler je aplikacija prebujena; uporabnik lahko osveži tudi ročno.
+  if (cfg.APP_MODE === 'live') {
+    setInterval(() => syncComments(ctx).catch(() => undefined), 3 * 60_000).unref();
+    setInterval(() => syncMentions(ctx).catch(() => undefined), 60 * 60_000).unref();
+  }
   const stop = async () => { await app.close(); await d.close(); process.exit(0); };
   process.once('SIGTERM', stop); process.once('SIGINT', stop);
 }

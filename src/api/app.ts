@@ -7,6 +7,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { audit } from '../core/audit.js';
+import { SCOPES } from '../core/config.js';
+import type { FetchText } from '../core/mentions.js';
+import { registerModules } from './modules.js';
 import { DUMMY_HASH, decrypt, encrypt, hashPassword, randomToken, sha256, verifyPassword } from '../core/crypto.js';
 import { AppError, notFound } from '../core/errors.js';
 import { enrich, ingest, maxLength, resolveUnknown, send, suggest, type Ctx } from '../core/inbox.js';
@@ -23,7 +26,7 @@ const SESSION_MS = 12 * 3600_000;
 const uuid = z.uuid();
 const ADMIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../admin/dist');
 
-export function buildApp(ctx: Ctx): FastifyInstance {
+export function buildApp(ctx: Ctx, readFeed?: FetchText): FastifyInstance {
   const { db, cfg } = ctx;
   const secure = cfg.APP_BASE_URL.startsWith('https://');
   const COOKIE = secure ? '__Host-sedem_bot' : 'sedem_bot';
@@ -40,7 +43,7 @@ export function buildApp(ctx: Ctx): FastifyInstance {
   app.addHook('onRequest', async (_req, reply) => {
     reply.headers({
       'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY',
-      'content-security-policy': "default-src 'self'; font-src 'self' data:; img-src 'self' data: https://*.fbcdn.net https://*.fbsbx.com https://*.cdninstagram.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      'content-security-policy': "default-src 'self'; font-src 'self' data:; img-src 'self' data: blob: https://*.fbcdn.net https://*.fbsbx.com https://*.cdninstagram.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
       ...(secure ? { 'strict-transport-security': 'max-age=31536000' } : {})
     });
   });
@@ -131,7 +134,12 @@ export function buildApp(ctx: Ctx): FastifyInstance {
       (SELECT count(*) FROM messages WHERE direction = 'in' AND created_at > now() - interval '7 days')::int AS received,
       (SELECT count(*) FROM messages WHERE direction = 'out' AND state = 'sent' AND created_at > now() - interval '7 days')::int AS sent,
       (SELECT count(*) FROM messages WHERE state = 'unknown')::int AS unknown,
-      (SELECT count(*) FROM knowledge WHERE active)::int AS knowledge,
+      (SELECT count(*) FROM posts p WHERE NOT EXISTS (SELECT 1 FROM post_targets t WHERE t.post_id = p.id))::int AS drafts,
+      (SELECT count(*) FROM post_targets WHERE state = 'unknown')::int AS posts_unknown,
+      (SELECT count(DISTINCT post_id) FROM post_targets WHERE state = 'published' AND published_at > now() - interval '30 days')::int AS published,
+      (SELECT count(*) FROM mentions WHERE NOT done)::int AS mentions_open,
+      (SELECT count(*) FROM mentions WHERE published_at > now() - interval '7 days')::int AS mentions_week,
+      EXISTS (SELECT 1 FROM ad_connections) AS ads,
       (SELECT round(extract(epoch FROM percentile_cont(0.5) WITHIN GROUP (ORDER BY o.created_at - i.created_at)) / 60)::int
         FROM messages o JOIN messages i ON i.id = o.reply_to WHERE o.state = 'sent' AND o.created_at > now() - interval '7 days') AS median_minutes`)).rows[0]!;
     const connection = (await db.query('SELECT page_name, ig_username FROM connections LIMIT 1')).rows[0] ?? null;
@@ -219,6 +227,7 @@ export function buildApp(ctx: Ctx): FastifyInstance {
   // ── Nastavitve ──────────────────────────────────────────────────────────
   app.get('/api/settings', own, async () => ({
     connections: (await db.query('SELECT id, page_name, ig_username, connected_at FROM connections ORDER BY connected_at')).rows,
+    ads: (await db.query('SELECT name, currency, expires_at, connected_at FROM ad_connections LIMIT 1')).rows[0] ?? null,
     users: (await db.query('SELECT id, username, display_name, role, disabled FROM users ORDER BY username')).rows,
     retention: { months: cfg.RETENTION_MONTHS, profileDays: cfg.PROFILE_RETENTION_DAYS, last: (await db.query(`SELECT last_run, detail FROM job_runs WHERE name = 'retention'`)).rows[0] ?? null },
     ai: cfg.AI_PROVIDER, webhookUrl: `${cfg.APP_BASE_URL}/webhooks/meta`
@@ -251,27 +260,55 @@ export function buildApp(ctx: Ctx): FastifyInstance {
     await audit(db, req.user!.name, 'Nastavitve', `${disabled ? 'Onemogočen' : 'Omogočen'} uporabnik ${u.username}`); return {};
   });
 
+  registerModules(app, ctx, { view, edit, own }, readFeed);
+
   // Povezava strani: prijava s Facebookom → izbira strani → naročnina na dogodke.
   app.post('/api/meta/start', own, async (req) => {
+    const b = z.object({ purpose: z.enum(['page', 'ads']).default('page'), instagram: z.boolean().default(false), portfolio: z.boolean().default(false) }).parse(req.body ?? {});
+    const scopes = b.purpose === 'ads' ? SCOPES.ads : [...SCOPES.page, ...(b.instagram ? SCOPES.instagram : []), ...(b.portfolio ? SCOPES.portfolio : [])];
     const state = randomToken();
     await db.query('DELETE FROM oauth_states WHERE user_id = $1', [req.user!.id]);
-    await db.query('INSERT INTO oauth_states (state_hash, user_id, expires_at) VALUES ($1,$2,$3)', [sha256(state), req.user!.id, new Date(Date.now() + 900_000)]);
-    return { url: ctx.meta.loginUrl(state) };
+    await db.query('INSERT INTO oauth_states (state_hash, user_id, expires_at, purpose) VALUES ($1,$2,$3,$4)', [sha256(state), req.user!.id, new Date(Date.now() + 900_000), b.purpose]);
+    return { url: ctx.meta.loginUrl(state, scopes) };
   });
   app.get('/api/meta/callback', async (req, reply) => {
     const q = z.object({ code: z.string().max(3000).optional(), state: z.string().max(200).optional() }).parse(req.query);
     const user = await readUser(req);
     const back = (r: string) => reply.redirect(`/#/nastavitve/${r}`);
     if (!user || user.role !== 'owner' || !q.state) return back('napaka');
-    const s = (await db.query('SELECT state_hash FROM oauth_states WHERE state_hash = $1 AND user_id = $2 AND expires_at > now() AND user_token_enc IS NULL', [sha256(q.state), user.id])).rows[0];
+    const s = (await db.query('SELECT state_hash, purpose FROM oauth_states WHERE state_hash = $1 AND user_id = $2 AND expires_at > now() AND user_token_enc IS NULL', [sha256(q.state), user.id])).rows[0];
     if (!s) return back('napaka');
     if (!q.code) { await db.query('DELETE FROM oauth_states WHERE state_hash = $1', [s.state_hash]); return back('preklicano'); }
-    try { await db.query('UPDATE oauth_states SET user_token_enc = $2 WHERE state_hash = $1', [s.state_hash, encrypt(await ctx.meta.exchangeCode(q.code), cfg.encryptionKey)]); return back('izbira'); }
+    try {
+      const t = await ctx.meta.exchangeCode(q.code);
+      await db.query('UPDATE oauth_states SET user_token_enc = $2, token_expires_at = $3 WHERE state_hash = $1', [s.state_hash, encrypt(t.token, cfg.encryptionKey), t.expiresAt]);
+      return back(s.purpose === 'ads' ? 'oglasi' : 'izbira');
+    }
     catch (e) { ctx.log('prijava Meta ni uspela', { error: String((e as Error).message).slice(0, 120) }); return back('napaka'); }
   });
-  const pendingPages = async (userId: string) => {
-    const s = (await db.query('SELECT user_token_enc FROM oauth_states WHERE user_id = $1 AND expires_at > now() AND user_token_enc IS NOT NULL', [userId])).rows[0];
+  const pending = async (userId: string, purpose: 'page' | 'ads') => {
+    const s = (await db.query('SELECT user_token_enc, token_expires_at FROM oauth_states WHERE user_id = $1 AND purpose = $2 AND expires_at > now() AND user_token_enc IS NOT NULL', [userId, purpose])).rows[0];
     if (!s) throw new AppError(409, 'Prijava s Facebookom je potekla. Začnite znova.');
+    return s;
+  };
+  const pendingAds = async (userId: string) => {
+    const s = await pending(userId, 'ads');
+    try { return { s, accounts: await ctx.meta.adAccounts(decrypt(s.user_token_enc, cfg.encryptionKey)) }; } catch { throw new AppError(502, 'Seznama oglasnih računov ni bilo mogoče prebrati.'); }
+  };
+  app.get('/api/meta/ad-accounts', own, async (req) => (await pendingAds(req.user!.id)).accounts);
+  app.post('/api/meta/ad-accounts', own, async (req) => {
+    const { id } = z.object({ id: z.string().max(40) }).parse(req.body), { s, accounts } = await pendingAds(req.user!.id), a = accounts.find((x) => x.id === id);
+    if (!a) throw notFound('Oglasni račun');
+    await db.tx(async (q) => {
+      await q.query('DELETE FROM ad_connections'); // v tej različici en račun
+      await q.query('INSERT INTO ad_connections (account_id, name, currency, user_token_enc, expires_at) VALUES ($1,$2,$3,$4,$5)', [a.id, a.name, a.currency, s.user_token_enc, s.token_expires_at]);
+      await q.query('DELETE FROM oauth_states WHERE user_id = $1', [req.user!.id]);
+      await audit(q, req.user!.name, 'Oglasi', `Povezan oglasni račun »${a.name}«, samo za branje`);
+    });
+    return {};
+  });
+  const pendingPages = async (userId: string) => {
+    const s = await pending(userId, 'page');
     try { return await ctx.meta.pages(decrypt(s.user_token_enc, cfg.encryptionKey)); } catch { throw new AppError(502, 'Seznama strani ni bilo mogoče prebrati.'); }
   };
   app.get('/api/meta/pages', own, async (req) => (await pendingPages(req.user!.id)).map(({ id, name, igUsername }) => ({ id, name, igUsername })));

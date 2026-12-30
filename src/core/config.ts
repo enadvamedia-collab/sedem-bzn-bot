@@ -2,12 +2,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { parseEnv } from 'node:util';
 import { z } from 'zod';
 
-/** Vsa dovoljenja, ki jih uporablja koda. Nič "za vsak primer". */
-export const DEFAULT_SCOPES = [
-  'pages_show_list', 'pages_manage_metadata', 'pages_read_engagement', 'pages_messaging',
-  'pages_read_user_content', 'pages_manage_engagement',
-  'instagram_basic', 'instagram_manage_comments', 'instagram_manage_messages', 'business_management'
-];
+/** Samo dovoljenja, ki jih koda res uporablja. Instagram in portfelj izbere lastnik ob povezavi. */
+export const SCOPES = {
+  page: ['pages_show_list', 'pages_manage_metadata', 'pages_read_engagement', 'pages_messaging', 'pages_read_user_content', 'pages_manage_engagement', 'pages_manage_posts', 'read_insights'],
+  instagram: ['instagram_basic', 'instagram_manage_comments', 'instagram_manage_messages', 'instagram_content_publish', 'instagram_manage_insights'],
+  portfolio: ['business_management'],
+  ads: ['ads_read']
+} as const;
 
 const opt = z.string().trim().transform((v) => v || undefined).optional();
 const Env = z.object({
@@ -22,8 +23,6 @@ const Env = z.object({
   META_APP_SECRET: opt,
   META_WEBHOOK_VERIFY_TOKEN: opt,
   META_GRAPH_VERSION: z.string().regex(/^v\d+\.\d+$/).default('v26.0'),
-  META_LOGIN_CONFIG_ID: opt,
-  META_SCOPES: z.string().default('').transform((s) => { const l = s.split(',').map((x) => x.trim()).filter(Boolean); return l.length ? l : DEFAULT_SCOPES; }),
   AI_PROVIDER: z.enum(['local', 'anthropic']).default('local'),
   ANTHROPIC_API_KEY: opt,
   AI_MODEL: z.string().default('claude-sonnet-5-6'),

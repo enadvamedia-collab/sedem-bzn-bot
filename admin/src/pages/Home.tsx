@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, Link2, MessageCircle } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Link2, MessageCircle, PenLine, Radar } from 'lucide-react';
 import { ago, Loading } from '../ui';
 import { Bars } from './Login';
 const plural = (n: number) => { const r = n % 100; return r === 1 ? `${n} sporočilo čaka` : r === 2 ? `${n} sporočili čakata` : r === 3 || r === 4 ? `${n} sporočila čakajo` : `${n} sporočil čaka`; };
@@ -6,7 +6,10 @@ export function Home({ sum, error, reload, brand }: { sum: any; error: string; r
   if (!sum) return <Loading error={error} retry={reload} />;
   const todo = [
     sum.unknown > 0 && { icon: AlertTriangle, tone: 'red', text: 'Preverite odgovore z neznanim izidom', n: sum.unknown, href: '#/sporocila' },
+    sum.posts_unknown > 0 && { icon: AlertTriangle, tone: 'red', text: 'Preverite izid objave', n: sum.posts_unknown, href: '#/objave' },
     sum.waiting > 0 && { icon: MessageCircle, tone: 'amber', text: 'Sporočila, ki čakajo na odgovor', n: sum.waiting, href: '#/sporocila' },
+    sum.drafts > 0 && { icon: PenLine, tone: 'blue', text: 'Objave, ki še niso objavljene', n: sum.drafts, href: '#/objave' },
+    sum.mentions_open > 0 && { icon: Radar, tone: 'blue', text: 'Omembe za pregled', n: sum.mentions_open, href: '#/omembe' },
     !sum.connection && { icon: Link2, tone: 'blue', text: 'Povežite stran na Facebooku', n: null, href: '#/nastavitve' }
   ].filter(Boolean) as any[];
   return <>
@@ -24,6 +27,11 @@ export function Home({ sum, error, reload, brand }: { sum: any; error: string; r
         <section className="card"><header><h2>Čaka na vas</h2></header>{todo.length ? <ul className="links">{todo.map((t) => <li key={t.text}><a href={t.href}><span className={`dot ${t.tone}`}><t.icon /></span><span>{t.text}</span>{t.n !== null && <b>{t.n}</b>}<ArrowRight /></a></li>)}</ul> : <p className="foot">Nič ne čaka. Lepo opravljeno.</p>}</section>
         <section className="card"><header><h2>Nedavno</h2><a href="#/dnevnik">Ves dnevnik</a></header>{sum.recent.length ? <ul className="recent">{sum.recent.map((r: any) => <li key={r.id}><span>{r.action}<small>{r.actor}</small></span><time>{ago(r.at)}</time></li>)}</ul> : <p className="foot">Tu bodo dejanja vaše ekipe.</p>}</section>
       </div>
+    </div>
+    <div className="mods">
+      <a className="card" href="#/objave"><h2>Content Bot</h2><b>{sum.published}</b><small>objav v zadnjih 30 dneh</small></a>
+      <a className="card" href="#/oglasi"><h2>Ads Bot</h2><b>{sum.ads ? 'Povezano' : 'Ni povezano'}</b><small>{sum.ads ? 'Odprite pregled porabe' : 'Povežite oglasni račun'}</small></a>
+      <a className="card" href="#/omembe"><h2>Javne omembe</h2><b>{sum.mentions_week}</b><small>v zadnjih 7 dneh</small></a>
     </div>
   </>;
 }

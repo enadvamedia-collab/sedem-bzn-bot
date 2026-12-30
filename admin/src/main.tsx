@@ -1,21 +1,27 @@
 import '@fontsource-variable/manrope';
-import { BookOpen, ChevronRight, Home as HomeIcon, ListChecks, LogOut, Menu, MessageCircle, Settings as Cog } from 'lucide-react';
+import { BarChart3, BookOpen, ChevronRight, Home as HomeIcon, ListChecks, LogOut, Menu, MessageCircle, PenLine, Radar, Settings as Cog } from 'lucide-react';
 import { StrictMode, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, onLoggedOut, setCsrf, useData, type Me } from './api';
+import { Ads } from './pages/Ads';
+import { Content } from './pages/Content';
 import { Home } from './pages/Home';
 import { Inbox } from './pages/Inbox';
 import { Knowledge } from './pages/Knowledge';
 import { Log } from './pages/Log';
 import { Login } from './pages/Login';
+import { Mentions } from './pages/Mentions';
 import { Settings } from './pages/Settings';
 import './styles.css';
 import { Avatar, Logo, Toast } from './ui';
 
 const NAV = [
   { key: 'domov', label: 'Domov', icon: HomeIcon },
-  { key: 'sporocila', label: 'Sporočila', icon: MessageCircle },
-  { key: 'znanje', label: 'Pravila in znanje', icon: BookOpen },
+  { key: 'sporocila', label: 'Comment Bot', icon: MessageCircle },
+  { key: 'znanje', label: 'Pravila in znanje', icon: BookOpen, sub: true },
+  { key: 'objave', label: 'Content Bot', icon: PenLine },
+  { key: 'oglasi', label: 'Ads Bot', icon: BarChart3 },
+  { key: 'omembe', label: 'Javne omembe', icon: Radar },
   { key: 'dnevnik', label: 'Dnevnik aktivnosti', icon: ListChecks },
   { key: 'nastavitve', label: 'Nastavitve', icon: Cog, owner: true }
 ];
@@ -31,7 +37,7 @@ function Shell({ me, brand, mode, logout }: { me: Me; brand: string; mode: strin
   return <div className="shell">
     <aside className={open ? 'open' : ''}>
       <a className="brand" href="#/domov" aria-label="Domov"><Logo brand={brand} /></a>
-      <nav aria-label="Glavni meni">{NAV.filter((n) => !n.owner || me.role === 'owner').map((n) => <a key={n.key} href={`#/${n.key}`} aria-current={n.key === page.key ? 'page' : undefined}><n.icon />{n.label}{n.key === 'sporocila' && sum?.waiting > 0 && <span className="count" aria-label={`${sum.waiting} čaka na odgovor`}>{sum.waiting}</span>}</a>)}</nav>
+      <nav aria-label="Glavni meni">{NAV.filter((n) => !n.owner || me.role === 'owner').map((n) => <a key={n.key} href={`#/${n.key}`} className={n.sub ? 'sub' : undefined} aria-current={n.key === page.key ? 'page' : undefined}><n.icon />{n.label}{n.key === 'sporocila' && sum?.waiting > 0 && <span className="count" aria-label={`${sum.waiting} čaka na odgovor`}>{sum.waiting}</span>}</a>)}</nav>
       <div className="me"><Avatar name={me.name} /><div><strong>{me.name}</strong><small>{ROLE[me.role]}</small></div><button className="icon" aria-label="Odjava" title="Odjava" onClick={logout}><LogOut /></button></div>
     </aside>
     {open && <button className="scrim" aria-label="Zapri meni" onClick={() => setOpen(false)} />}
@@ -41,6 +47,9 @@ function Shell({ me, brand, mode, logout }: { me: Me; brand: string; mode: strin
         {page.key === 'domov' && <Home sum={sum} error={error} reload={reload} brand={brand} />}
         {page.key === 'sporocila' && <Inbox id={route[1]} me={me} demo={mode === 'demo'} changed={reload} />}
         {page.key === 'znanje' && <Knowledge me={me} />}
+        {page.key === 'objave' && <Content me={me} changed={reload} />}
+        {page.key === 'oglasi' && <Ads me={me} />}
+        {page.key === 'omembe' && <Mentions me={me} changed={reload} />}
         {page.key === 'dnevnik' && <Log />}
         {page.key === 'nastavitve' && <Settings step={route[1]} me={me} changed={reload} />}
       </main>

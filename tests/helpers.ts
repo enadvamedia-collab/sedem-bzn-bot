@@ -8,11 +8,11 @@ import { connectLocal, migrate } from '../src/db/db.js';
 import { FakeApi } from '../src/meta/graph.js';
 import { signWebhookBody } from '../src/meta/signature.js';
 
-export async function setup(ai: Suggester = new LocalSuggester()) {
+export async function setup(ai: Suggester = new LocalSuggester(), feed?: (u: string) => Promise<string>) {
   const db = await connectLocal(); await migrate(db);
   const cfg = loadConfig({ APP_MODE: 'demo' }), meta = new FakeApi();
   const ctx: Ctx = { db, cfg, meta, ai, log: () => undefined };
-  const app = buildApp(ctx); await app.ready();
+  const app = buildApp(ctx, feed); await app.ready();
   await db.query('INSERT INTO connections (page_id, page_name, page_token_enc, ig_id, ig_username) VALUES ($1,$2,$3,$4,$5)', ['P1', 'Stran', encrypt('tok', cfg.encryptionKey), 'IG1', 'stran']);
   const pw = 'dovolj-dolgo-geslo', hash = await hashPassword(pw);
   for (const r of ['owner', 'editor', 'viewer']) await db.query('INSERT INTO users (username, display_name, password_hash, role) VALUES ($1,$1,$2,$1)', [r, hash]);
